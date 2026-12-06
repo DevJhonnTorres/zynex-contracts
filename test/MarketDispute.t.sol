@@ -204,6 +204,28 @@ contract MarketDisputeTest is Base {
         dispute.vote(999, maker);
     }
 
+    function test_vote_onlyOneArbiterVoteCounts_evenWithTwoRoleHolders() public {
+        address arbiter2 = makeAddr("arbiter2");
+        bytes32 role = dispute.ARBITER_ROLE();
+        vm.prank(admin);
+        dispute.grantRole(role, arbiter2);
+        uint256 orderId = _disputed(buyer, TOTAL);
+
+        _vote(arbiter, orderId, buyer);
+        vm.prank(arbiter2);
+        vm.expectRevert(bytes("arbiter already voted"));
+        dispute.vote(orderId, buyer);
+
+        (,, uint8 bv,, bool r) = dispute.getDispute(orderId);
+        assertEq(bv, 1);
+        assertFalse(r);
+        assertEq(usdt.balanceOf(buyer), 0);
+
+        // a role holder plus a party still resolves
+        _vote(maker, orderId, buyer);
+        assertEq(usdt.balanceOf(buyer), 990e6);
+    }
+
     function test_vote_revertsAfterResolved() public {
         uint256 orderId = _disputed(buyer, TOTAL);
         _vote(buyer, orderId, buyer);

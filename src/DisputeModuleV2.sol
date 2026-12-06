@@ -19,6 +19,7 @@ contract DisputeModuleV2 is AccessControl, ReentrancyGuard {
         uint8 buyerVotes;
         uint8 sellerVotes;
         bool resolved;
+        bool arbiterVoted;
     }
 
     address public market;
@@ -67,6 +68,11 @@ contract DisputeModuleV2 is AccessControl, ReentrancyGuard {
         require(winner == d.buyer || winner == d.seller, "invalid winner");
         require(!hasVoted[orderId][msg.sender], "already voted");
 
+        if (msg.sender != d.buyer && msg.sender != d.seller) {
+            // several accounts may hold ARBITER_ROLE, but only one arbiter vote counts per dispute
+            require(!d.arbiterVoted, "arbiter already voted");
+            d.arbiterVoted = true;
+        }
         hasVoted[orderId][msg.sender] = true;
         uint8 count;
         if (winner == d.buyer) {
