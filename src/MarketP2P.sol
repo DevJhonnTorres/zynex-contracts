@@ -207,6 +207,39 @@ contract MarketP2P is AccessControl, ReentrancyGuard {
         emit OrderExpired(orderId, msg.sender);
     }
 
+    /// @notice Buyer reports that the fiat payment was sent; starts the maker's confirmation window.
+    function markPaid(uint256 orderId) external nonReentrant {
+        Order storage o = _orders[orderId];
+        require(o.state == OrderState.WAITING_PAYMENT, "invalid state");
+        require(msg.sender == o.buyer, "not buyer");
+        require(block.timestamp <= o.payDeadline, "pay deadline passed");
+        o.state = OrderState.PAID;
+        o.confirmDeadline = uint64(block.timestamp) + CONFIRM_WINDOW;
+        emit OrderPaid(orderId, msg.sender, o.confirmDeadline);
+    }
+
+    /// @notice Maker confirms the fiat arrived; the buyer receives the tokens minus the protocol fee.
+    function release(uint256 orderId) external nonReentrant {
+        Order storage o = _orders[orderId];
+        Ad storage ad = _ads[o.adId];
+        require(o.state == OrderState.PAID, "invalid state");
+        require(msg.sender == ad.maker, "not maker");
+        _payBuyer(orderId, o, ad);
+    }
+
+    /// @dev Settles an order in the buyer's favor: marks it RELEASED, splits the fee and pays out.
+    /// No access checks; callers must authorize. A released order stays counted as a completed fill.
+    function _payBuyer(uint256 orderId, Order storage o, Ad storage ad) internal {
+        o.state = OrderState.RELEASED;
+        _hasOpenOrder[o.adId][o.buyer] = false;
+        uint256 fee = (o.amount * FEE_BPS) / BPS;
+        uint256 net = o.amount - fee;
+        IERC20 token = IERC20(ad.token);
+        token.safeTransfer(o.buyer, net);
+        if (fee > 0) token.safeTransfer(treasury, fee);
+        emit OrderReleased(orderId, o.buyer, net, fee);
+    }
+
     /// @dev Frees a fill slot and gives the amount back: to the ad if active, else to the maker's wallet.
     function _returnToAd(Ad storage ad, uint256 amount) internal {
         ad.fills -= 1;
