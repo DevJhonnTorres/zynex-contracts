@@ -3,6 +3,7 @@ pragma solidity ^0.8.20;
 
 import "forge-std/Test.sol";
 import "../src/MarketP2P.sol";
+import "../src/DisputeModuleV2.sol";
 import "../src/MockUSDT.sol";
 import "../src/mocks/MockWETH.sol";
 import "../src/mocks/MockFeeToken.sol";
@@ -14,16 +15,19 @@ abstract contract Base is Test {
     address maker = makeAddr("maker");
     address buyer = makeAddr("buyer");
     address buyer2 = makeAddr("buyer2");
-    address dispute = address(0xD15); // placeholder until the dispute module exists
 
     MockUSDT usdt;
     MockWETH weth;
     MarketP2P market;
+    DisputeModuleV2 dispute;
 
     function setUp() public virtual {
         usdt = new MockUSDT();
         weth = new MockWETH();
-        market = new MarketP2P(admin, treasury, dispute);
+        dispute = new DisputeModuleV2(admin, arbiter);
+        market = new MarketP2P(admin, treasury, address(dispute));
+        vm.prank(admin);
+        dispute.setMarket(address(market));
 
         vm.startPrank(admin);
         market.setTokenAllowed(address(usdt), true);

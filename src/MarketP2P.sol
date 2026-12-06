@@ -6,6 +6,10 @@ import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 
+interface IDisputeModule {
+    function register(uint256 orderId, address buyer, address seller) external;
+}
+
 /// @title MarketP2P
 /// @notice Open P2P market: makers lock ERC20 tokens in ads, buyers take them by order.
 contract MarketP2P is AccessControl, ReentrancyGuard {
@@ -225,6 +229,62 @@ contract MarketP2P is AccessControl, ReentrancyGuard {
         require(o.state == OrderState.PAID, "invalid state");
         require(msg.sender == ad.maker, "not maker");
         _payBuyer(orderId, o, ad);
+    }
+
+    // ---- Disputes ----
+
+    /// @notice Opens a dispute on a PAID order. The maker may do so at any time; the buyer only
+    /// once the maker's confirmation window has expired. Only this order is frozen.
+    function openDispute(uint256 orderId) external nonReentrant {
+        Order storage o = _orders[orderId];
+        Ad storage ad = _ads[o.adId];
+        require(o.state == OrderState.PAID, "invalid state");
+        if (msg.sender == ad.maker) {
+            // allowed any time while PAID
+        } else if (msg.sender == o.buyer) {
+            require(block.timestamp > o.confirmDeadline, "confirm window open");
+        } else {
+            revert("not participant");
+        }
+        require(disputeModule != address(0), "no dispute module");
+        o.state = OrderState.DISPUTED;
+        o.disputeStart = uint64(block.timestamp);
+        IDisputeModule(disputeModule).register(orderId, o.buyer, ad.maker);
+        emit DisputeOpened(orderId, msg.sender);
+    }
+
+    /// @notice Applies the dispute module's verdict. Buyer wins: paid out with the 1% fee.
+    /// Maker (seller) wins: amount returns to the ad (or maker wallet if closed), no fee.
+    function resolveDispute(uint256 orderId, address winner) external nonReentrant {
+        require(msg.sender == disputeModule, "not dispute module");
+        Order storage o = _orders[orderId];
+        Ad storage ad = _ads[o.adId];
+        require(o.state == OrderState.DISPUTED, "invalid state");
+        if (winner == o.buyer) {
+            _payBuyer(orderId, o, ad);
+        } else {
+            require(winner == ad.maker, "invalid winner");
+            _settleForMaker(o, ad);
+        }
+        o.state = OrderState.RESOLVED;
+        emit DisputeResolved(orderId, winner);
+    }
+
+    /// @notice Anyone can close a dispute left unresolved for DISPUTE_TIMEOUT; the maker wins by default.
+    function resolveStaleDispute(uint256 orderId) external nonReentrant {
+        Order storage o = _orders[orderId];
+        Ad storage ad = _ads[o.adId];
+        require(o.state == OrderState.DISPUTED, "invalid state");
+        require(block.timestamp >= uint256(o.disputeStart) + DISPUTE_TIMEOUT, "dispute not stale");
+        _settleForMaker(o, ad);
+        o.state = OrderState.RESOLVED;
+        emit DisputeResolved(orderId, ad.maker);
+    }
+
+    /// @dev Maker-favoring outcome: clears the buyer's open-order flag and returns funds without fee.
+    function _settleForMaker(Order storage o, Ad storage ad) internal {
+        _hasOpenOrder[o.adId][o.buyer] = false;
+        _returnToAd(ad, o.amount);
     }
 
     /// @dev Settles an order in the buyer's favor: marks it RELEASED, splits the fee and pays out.
