@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
+
+import "@openzeppelin/contracts/access/AccessControl.sol";
+import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+
+/// @title MarketP2P
+/// @notice Open P2P market: makers lock ERC20 tokens in ads, buyers take them by order.
+contract MarketP2P is AccessControl, ReentrancyGuard {
+    using SafeERC20 for IERC20;
+
+    enum OrderState { NONE, WAITING_PAYMENT, PAID, RELEASED, CANCELLED, EXPIRED, DISPUTED, RESOLVED }
+
+    struct Ad {
+        address maker;
+        address token;
+        bool active;
+        bytes3 fiat;
+        uint32 paymentWindow;
+        uint8 fills;
+        bytes32 paymentMethod;
+        uint256 total;
+        uint256 minFill;
+        uint256 remaining;
+        uint256 price; // COP with 6 decimals per whole token
+    }
+
+    struct Order {
+        uint256 adId;
+        address buyer;
+        uint256 amount;
+        OrderState state;
+        uint64 payDeadline;
+        uint64 confirmDeadline;
+        uint64 disputeStart;
+    }
+
+    uint256 public constant FEE_BPS = 100;
+    uint256 public constant BPS = 10000;
+    uint256 public constant MIN_FILL_BPS = 3000;
+    uint8 public constant MAX_FILLS = 3;
+    uint32 public constant MIN_WINDOW = 10 minutes;
+    uint32 public constant MAX_WINDOW = 48 hours;
+    uint64 public constant CONFIRM_WINDOW = 4 hours;
+    uint64 public constant DISPUTE_TIMEOUT = 7 days;
+
+    address public treasury;
+    address public disputeModule;
+    uint256 public adCount;
+    uint256 public orderCount;
+
+    mapping(address => bool) public tokenAllowed;
+    mapping(uint256 => Ad) internal _ads;
+    mapping(uint256 => Order) internal _orders;
+
+    event AdCreated(
+        uint256 indexed adId, address indexed maker, address indexed token,
+        uint256 total, bytes3 fiat, uint256 price, bytes32 paymentMethod, uint32 paymentWindow
+    );
+    event AdClosed(uint256 indexed adId, address indexed maker, uint256 returned);
+    event OrderOpened(
+        uint256 indexed orderId, uint256 indexed adId, address indexed buyer, uint256 amount, uint64 payDeadline
+    );
+    event OrderPaid(uint256 indexed orderId, address indexed buyer, uint64 confirmDeadline);
+    event OrderReleased(uint256 indexed orderId, address indexed buyer, uint256 amount, uint256 fee);
+    event OrderCancelled(uint256 indexed orderId, address indexed by);
+    event OrderExpired(uint256 indexed orderId, address indexed by);
+    event DisputeOpened(uint256 indexed orderId, address indexed by);
+    event DisputeResolved(uint256 indexed orderId, address indexed winner);
+    event TokenAllowed(address indexed token, bool allowed);
+    event TreasuryUpdated(address indexed treasury);
+    event DisputeModuleUpdated(address indexed disputeModule);
+
+    constructor(address admin, address treasury_, address disputeModule_) {
+        require(admin != address(0) && treasury_ != address(0), "zero address");
+        _grantRole(DEFAULT_ADMIN_ROLE, admin);
+        treasury = treasury_;
+        disputeModule = disputeModule_;
+    }
+
+    // ---- Admin ----
+
+    function setTokenAllowed(address token, bool allowed) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        tokenAllowed[token] = allowed;
+        emit TokenAllowed(token, allowed);
+    }
+
+    function setTreasury(address treasury_) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        require(treasury_ != address(0), "zero address");
+        treasury = treasury_;
+        emit TreasuryUpdated(treasury_);
+    }
+
+    function setDisputeModule(address disputeModule_) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        disputeModule = disputeModule_;
+        emit DisputeModuleUpdated(disputeModule_);
+    }
+
+    // ---- Ads ----
+
+    function createAd(
+        address token,
+        uint256 total,
+        bytes3 fiat,
+        uint256 price,
+        bytes32 paymentMethod,
+        uint32 paymentWindow
+    ) external nonReentrant returns (uint256 adId) {
+        require(tokenAllowed[token], "token not allowed");
+        require(total > 0, "zero amount");
+        require(price > 0, "zero price");
+        require(paymentWindow >= MIN_WINDOW && paymentWindow <= MAX_WINDOW, "invalid window");
+
+        uint256 balBefore = IERC20(token).balanceOf(address(this));
+        IERC20(token).safeTransferFrom(msg.sender, address(this), total);
+        require(IERC20(token).balanceOf(address(this)) - balBefore == total, "fee-on-transfer token");
+
+        adId = ++adCount;
+        _ads[adId] = Ad({
+            maker: msg.sender,
+            token: token,
+            active: true,
+            fiat: fiat,
+            paymentWindow: paymentWindow,
+            fills: 0,
+            paymentMethod: paymentMethod,
+            total: total,
+            minFill: (total * MIN_FILL_BPS) / BPS,
+            remaining: total,
+            price: price
+        });
+        emit AdCreated(adId, msg.sender, token, total, fiat, price, paymentMethod, paymentWindow);
+    }
+
+    /// @notice Returns the unreserved remainder to the maker; open orders stay reserved.
+    function closeAd(uint256 adId) external nonReentrant {
+        Ad storage ad = _ads[adId];
+        require(ad.maker != address(0), "ad not found");
+        require(msg.sender == ad.maker, "not maker");
+        require(ad.active, "ad not active");
+
+        uint256 amount = ad.remaining;
+        ad.active = false;
+        ad.remaining = 0;
+        if (amount > 0) IERC20(ad.token).safeTransfer(ad.maker, amount);
+        emit AdClosed(adId, ad.maker, amount);
+    }
+
+    function getAd(uint256 adId) external view returns (Ad memory) {
+        return _ads[adId];
+    }
+
+    function getOrder(uint256 orderId) external view returns (Order memory) {
+        return _orders[orderId];
+    }
+}
