@@ -54,6 +54,7 @@ contract MarketP2P is AccessControl, ReentrancyGuard {
     mapping(address => bool) public tokenAllowed;
     mapping(uint256 => Ad) internal _ads;
     mapping(uint256 => Order) internal _orders;
+    mapping(uint256 => mapping(address => bool)) internal _hasOpenOrder; // adId => buyer => open (non-terminal) order
 
     event AdCreated(
         uint256 indexed adId, address indexed maker, address indexed token,
@@ -146,6 +147,74 @@ contract MarketP2P is AccessControl, ReentrancyGuard {
         ad.remaining = 0;
         if (amount > 0) IERC20(ad.token).safeTransfer(ad.maker, amount);
         emit AdClosed(adId, ad.maker, amount);
+    }
+
+    // ---- Orders ----
+
+    /// @notice Reserves `amount` of the ad for the caller until the pay deadline.
+    function openOrder(uint256 adId, uint256 amount) external nonReentrant returns (uint256 orderId) {
+        Ad storage ad = _ads[adId];
+        require(ad.maker != address(0), "ad not found");
+        require(ad.active, "ad not active");
+        require(msg.sender != ad.maker, "maker cannot buy");
+        require(amount > 0, "zero amount");
+        require(ad.fills < MAX_FILLS, "max fills reached");
+        require(amount <= ad.remaining, "exceeds remaining");
+        require(!_hasOpenOrder[adId][msg.sender], "open order exists");
+        if (ad.fills == MAX_FILLS - 1) {
+            require(amount == ad.remaining, "last fill must take remainder");
+        } else if (amount != ad.remaining) {
+            require(amount >= ad.minFill, "below min fill");
+        }
+
+        ad.remaining -= amount;
+        ad.fills += 1;
+        _hasOpenOrder[adId][msg.sender] = true;
+
+        orderId = ++orderCount;
+        uint64 payDeadline = uint64(block.timestamp + ad.paymentWindow);
+        _orders[orderId] = Order({
+            adId: adId,
+            buyer: msg.sender,
+            amount: amount,
+            state: OrderState.WAITING_PAYMENT,
+            payDeadline: payDeadline,
+            confirmDeadline: 0,
+            disputeStart: 0
+        });
+        emit OrderOpened(orderId, adId, msg.sender, amount, payDeadline);
+    }
+
+    /// @notice Buyer cancels an order that is still waiting for payment.
+    function cancelOrder(uint256 orderId) external nonReentrant {
+        Order storage o = _orders[orderId];
+        require(o.state == OrderState.WAITING_PAYMENT, "invalid state");
+        require(msg.sender == o.buyer, "not buyer");
+        o.state = OrderState.CANCELLED;
+        _hasOpenOrder[o.adId][o.buyer] = false;
+        _returnToAd(_ads[o.adId], o.amount);
+        emit OrderCancelled(orderId, msg.sender);
+    }
+
+    /// @notice Anyone can expire an unpaid order once its pay deadline has passed.
+    function expireOrder(uint256 orderId) external nonReentrant {
+        Order storage o = _orders[orderId];
+        require(o.state == OrderState.WAITING_PAYMENT, "invalid state");
+        require(block.timestamp > o.payDeadline, "not expired");
+        o.state = OrderState.EXPIRED;
+        _hasOpenOrder[o.adId][o.buyer] = false;
+        _returnToAd(_ads[o.adId], o.amount);
+        emit OrderExpired(orderId, msg.sender);
+    }
+
+    /// @dev Frees a fill slot and gives the amount back: to the ad if active, else to the maker's wallet.
+    function _returnToAd(Ad storage ad, uint256 amount) internal {
+        ad.fills -= 1;
+        if (ad.active) {
+            ad.remaining += amount;
+        } else {
+            IERC20(ad.token).safeTransfer(ad.maker, amount);
+        }
     }
 
     function getAd(uint256 adId) external view returns (Ad memory) {
