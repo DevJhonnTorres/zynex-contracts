@@ -1,0 +1,13 @@
+{
+  "network": "base-sepolia",
+  "chainId": 84532,
+  "status": "pending-deploy",
+  "deployedAt": "",
+  "deployer": "",
+  "contracts": {
+    "MarketP2P": "",
+    "DisputeModuleV2": "",
+    "MockWETH": "",
+    "MockUSDT": ""
+  }
+}
