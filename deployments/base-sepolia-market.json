@@ -1,13 +1,17 @@
 {
   "network": "base-sepolia",
   "chainId": 84532,
-  "status": "pending-deploy",
-  "deployedAt": "",
-  "deployer": "",
+  "status": "deployed",
+  "deployedAt": "2026-12-06",
+  "deployBlock": 68438905,
+  "deployer": "0x53AcD53cFe7ae043CB1aba9b8c3A86D98607004C",
+  "admin": "0x53AcD53cFe7ae043CB1aba9b8c3A86D98607004C",
+  "treasury": "0x53AcD53cFe7ae043CB1aba9b8c3A86D98607004C",
+  "arbiter": "0x53AcD53cFe7ae043CB1aba9b8c3A86D98607004C",
   "contracts": {
-    "MarketP2P": "",
-    "DisputeModuleV2": "",
-    "MockWETH": "",
-    "MockUSDT": ""
+    "MarketP2P": "0xbA59026a9Ac4E1135E977AA6105c86A2c56ff9b5",
+    "DisputeModuleV2": "0x4D3D1B07C14cf8f9Adf9013De2E3E9AA7a4f755E",
+    "MockWETH": "0x178E698e22dD4eC9cdfE70820CD1C9cc29714BFD",
+    "MockUSDT": "0x1725cd2965e4D57DB3C60DcB3F7CDD97D86B62A0"
   }
 }
