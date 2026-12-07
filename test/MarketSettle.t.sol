@@ -165,4 +165,25 @@ contract MarketSettleTest is Base {
         assertEq(usdt.balanceOf(address(market)), 0);
         assertEq(usdt.balanceOf(maker), 1_000_000e6 - 400e6);
     }
+
+    function test_setTreasury_nextReleaseFeeGoesToNewTreasury() public {
+        address newTreasury = makeAddr("newTreasury");
+        vm.prank(maker);
+        vm.expectRevert();
+        market.setTreasury(newTreasury);
+        vm.prank(admin);
+        vm.expectRevert(bytes("zero address"));
+        market.setTreasury(address(0));
+
+        vm.prank(admin);
+        market.setTreasury(newTreasury);
+        assertEq(market.treasury(), newTreasury);
+
+        uint256 orderId = _paid(buyer, TOTAL);
+        vm.prank(maker);
+        market.release(orderId);
+        assertEq(usdt.balanceOf(newTreasury), 10e6);
+        assertEq(usdt.balanceOf(treasury), 0);
+        assertEq(usdt.balanceOf(buyer), 990e6);
+    }
 }

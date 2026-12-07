@@ -584,19 +584,6 @@
   },
   {
     "type": "function",
-    "name": "setDisputeModule",
-    "inputs": [
-      {
-        "name": "disputeModule_",
-        "type": "address",
-        "internalType": "address"
-      }
-    ],
-    "outputs": [],
-    "stateMutability": "nonpayable"
-  },
-  {
-    "type": "function",
     "name": "setTokenAllowed",
     "inputs": [
       {
@@ -753,19 +740,6 @@
         "type": "uint32",
         "indexed": false,
         "internalType": "uint32"
-      }
-    ],
-    "anonymous": false
-  },
-  {
-    "type": "event",
-    "name": "DisputeModuleUpdated",
-    "inputs": [
-      {
-        "name": "disputeModule",
-        "type": "address",
-        "indexed": true,
-        "internalType": "address"
       }
     ],
     "anonymous": false

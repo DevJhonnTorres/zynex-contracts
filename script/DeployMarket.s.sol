@@ -27,6 +27,7 @@ contract DeployMarket is Script {
         require(treasury != address(0), "DeployMarket: zero treasury");
         require(arbiter != address(0), "DeployMarket: zero arbiter");
         require(usdt != address(0), "DeployMarket: zero usdt");
+        require(usdt.code.length > 0, "DeployMarket: usdt not a contract");
 
         vm.startBroadcast(deployerKey);
 

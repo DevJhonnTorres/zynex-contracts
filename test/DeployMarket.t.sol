@@ -17,6 +17,7 @@ contract DeployMarketTest is Test {
     }
 
     function test_deployScript_wiresModuleAndAllowsTokens() public {
+        vm.etch(OLD_USDT, hex"00"); // the reused USDT must have code
         DeployMarket script = new DeployMarket();
         (MarketP2P market, DisputeModuleV2 dispute, MockWETH weth) = script.run();
         address deployer = vm.addr(KEY);
@@ -36,6 +37,13 @@ contract DeployMarketTest is Test {
         vm.chainId(8453);
         DeployMarket script = new DeployMarket();
         vm.expectRevert("DeployMarket: Base Sepolia only");
+        script.run();
+    }
+
+    function test_deployScript_revertsIfUsdtHasNoCode() public {
+        // default USDT address has no code in this local EVM (no env override needed)
+        DeployMarket script = new DeployMarket();
+        vm.expectRevert("DeployMarket: usdt not a contract");
         script.run();
     }
 }

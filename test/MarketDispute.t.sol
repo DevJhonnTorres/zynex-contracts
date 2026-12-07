@@ -287,6 +287,24 @@ contract MarketDisputeTest is Base {
         market.resolveStaleDispute(orderId); // no double resolution
     }
 
+    function test_vote_afterStaleResolution_revertsCleanly() public {
+        uint256 orderId = _disputed(buyer, TOTAL);
+        vm.warp(block.timestamp + 7 days);
+        market.resolveStaleDispute(orderId);
+        uint256 marketBal = usdt.balanceOf(address(market));
+
+        // the module does not know about the stale resolution; the deciding vote must revert in the market
+        _vote(buyer, orderId, buyer);
+        vm.prank(arbiter);
+        vm.expectRevert(bytes("invalid state"));
+        dispute.vote(orderId, buyer);
+
+        assertEq(uint8(market.getOrder(orderId).state), uint8(MarketP2P.OrderState.RESOLVED));
+        assertEq(usdt.balanceOf(address(market)), marketBal);
+        assertEq(usdt.balanceOf(buyer), 0);
+        assertEq(usdt.balanceOf(treasury), 0);
+    }
+
     function test_resolveStaleDispute_revertsIfNotDisputed() public {
         uint256 orderId = _paid(buyer, TOTAL);
         vm.warp(block.timestamp + 30 days);

@@ -51,7 +51,7 @@ contract MarketP2P is AccessControl, ReentrancyGuard {
     uint64 public constant DISPUTE_TIMEOUT = 7 days;
 
     address public treasury;
-    address public disputeModule;
+    address public immutable disputeModule;
     uint256 public adCount;
     uint256 public orderCount;
 
@@ -76,10 +76,9 @@ contract MarketP2P is AccessControl, ReentrancyGuard {
     event DisputeResolved(uint256 indexed orderId, address indexed winner);
     event TokenAllowed(address indexed token, bool allowed);
     event TreasuryUpdated(address indexed treasury);
-    event DisputeModuleUpdated(address indexed disputeModule);
 
     constructor(address admin, address treasury_, address disputeModule_) {
-        require(admin != address(0) && treasury_ != address(0), "zero address");
+        require(admin != address(0) && treasury_ != address(0) && disputeModule_ != address(0), "zero address");
         _grantRole(DEFAULT_ADMIN_ROLE, admin);
         treasury = treasury_;
         disputeModule = disputeModule_;
@@ -87,6 +86,7 @@ contract MarketP2P is AccessControl, ReentrancyGuard {
 
     // ---- Admin ----
 
+    /// @notice Disabling a token only blocks NEW ads; existing ads keep trading.
     function setTokenAllowed(address token, bool allowed) external onlyRole(DEFAULT_ADMIN_ROLE) {
         tokenAllowed[token] = allowed;
         emit TokenAllowed(token, allowed);
@@ -96,11 +96,6 @@ contract MarketP2P is AccessControl, ReentrancyGuard {
         require(treasury_ != address(0), "zero address");
         treasury = treasury_;
         emit TreasuryUpdated(treasury_);
-    }
-
-    function setDisputeModule(address disputeModule_) external onlyRole(DEFAULT_ADMIN_ROLE) {
-        disputeModule = disputeModule_;
-        emit DisputeModuleUpdated(disputeModule_);
     }
 
     // ---- Ads ----
@@ -246,7 +241,6 @@ contract MarketP2P is AccessControl, ReentrancyGuard {
         } else {
             revert("not participant");
         }
-        require(disputeModule != address(0), "no dispute module");
         o.state = OrderState.DISPUTED;
         o.disputeStart = uint64(block.timestamp);
         IDisputeModule(disputeModule).register(orderId, o.buyer, ad.maker);
@@ -261,6 +255,7 @@ contract MarketP2P is AccessControl, ReentrancyGuard {
         Ad storage ad = _ads[o.adId];
         require(o.state == OrderState.DISPUTED, "invalid state");
         if (winner == o.buyer) {
+            // Note: _payBuyer emits OrderReleased before the final RESOLVED state; indexers must not treat it as final.
             _payBuyer(orderId, o, ad);
         } else {
             require(winner == ad.maker, "invalid winner");
